@@ -11,6 +11,8 @@
   body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
   main { max-width:720px; margin:0 auto; padding:24px 16px 48px; }
   h1 { font-size:1.5rem; margin:0 0 4px; }
+  .page-header { display:flex; align-items:baseline; justify-content:space-between; gap:.75rem; flex-wrap:wrap; }
+  .page-header a { color:var(--accent); text-underline-offset:.18em; }
   .sub { color:var(--muted); margin:0 0 20px; }
   #log { display:flex; flex-direction:column; gap:10px; margin-bottom:16px; }
   .msg { padding:10px 14px; border-radius:14px; max-width:85%; line-height:1.45; white-space:pre-wrap; }
@@ -20,24 +22,45 @@
   .samples button, .dtmf button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 12px; cursor:pointer; font-size:.9rem; }
   .samples button:hover, .dtmf button:hover { border-color:var(--accent); }
   form { display:flex; gap:8px; }
-  input[type=text] { flex:1; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:1rem; }
+  :is(input[type=text],input[type=tel]) { flex:1; min-width:0; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:1rem; }
   form button { padding:12px 20px; border:0; border-radius:12px; background:var(--accent); color:var(--on-accent); font-size:1rem; cursor:pointer; }
+  form button:disabled, .samples button:disabled, .dtmf button:disabled { opacity:.55; cursor:default; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  .caller-form { display:block; border-block-end:1px solid var(--line); padding-bottom:16px; margin-bottom:16px; }
+  .caller-form label { display:block; margin-bottom:6px; font-size:.9rem; font-weight:600; }
+  .caller-form div { display:flex; gap:8px; flex-wrap:wrap; }
+  .caller-form input { max-inline-size:18rem; }
+  .caller-form button { padding-inline:12px; }
   .dtmf { display:flex; gap:8px; margin-top:12px; align-items:center; color:var(--muted); font-size:.9rem; }
-  #ticket { display:none; margin-top:20px; padding:16px; border:1px solid var(--accent); border-radius:14px; background:var(--card); }
+  #ticket { margin-top:20px; padding:16px; border:1px solid var(--accent); border-radius:14px; background:var(--card); }
   #ticket strong { font-size:1.15rem; letter-spacing:.04em; }
   .note { color:var(--muted); font-size:.85rem; margin-top:24px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Sahayak Voice Desk</h1>
+  <header class="page-header">
+    <h1>Sahayak Voice Desk</h1>
+    <a href="/owner">Owner tickets</a>
+  </header>
   <p class="sub">Hindi + English front desk for small businesses. This simulator runs the exact conversation logic a phone caller hears via Twilio Conversation Relay.</p>
-  <div id="log" aria-live="polite"></div>
-  <div class="samples" aria-label="Sample caller lines">
+  <form id="caller-form" class="caller-form">
+    <label for="caller-number">Caller number (optional)</label>
+    <div>
+      <input type="tel" id="caller-number" autocomplete="off" maxlength="24">
+      <button type="submit">Start new call</button>
+    </div>
+  </form>
+  <div id="log" role="log" aria-label="Call conversation"></div>
+  <div class="samples" role="group" aria-label="Sample caller lines">
     <button type="button" data-say="My order has not arrived yet, it was due yesterday">EN: order issue</button>
     <button type="button" data-say="मेरा ऑर्डर अभी तक नहीं आया, कल आना था">हिंदी: ऑर्डर</button>
     <button type="button" data-say="Mujhe kal subah ke liye booking chahiye">Hinglish: booking</button>
     <button type="button" data-say="What are your timings and address?">EN: hours</button>
+    <button type="button" data-say="Where is order 1001?">Order lookup</button>
+    <button type="button" data-say="Hi, I want to book a service visit tomorrow morning.">Book a service visit</button>
+    <button type="button" id="status-sample">Ticket status</button>
+    <button type="button" data-say="दुकान का समय और पता बताइए।">Switch to Hindi</button>
   </div>
   <form id="form">
     <input type="text" id="input" placeholder="Type as the caller… (English / हिंदी / Hinglish)" autocomplete="off" aria-label="Caller message">
@@ -47,54 +70,113 @@
     <button type="button" data-dtmf="1">1 · English</button>
     <button type="button" data-dtmf="2">2 · हिंदी</button>
   </div>
-  <section id="ticket" aria-live="polite"></section>
+  <p id="request-status" role="status" hidden></p>
+  <section id="ticket" aria-live="polite" hidden></section>
   <p class="note">Demo business data is illustrative. No phone call is made from this page.</p>
 </main>
 <script>
-  let sessionId = null;
   const log = document.getElementById('log');
   const ticketBox = document.getElementById('ticket');
-  function add(text, who) {
+  const input = document.getElementById('input');
+  const phone = document.getElementById('caller-number');
+  const requestStatus = document.getElementById('request-status');
+  const newCall = document.querySelector('#caller-form button');
+  const turnButtons = document.querySelectorAll('#form button, .samples button, .dtmf button');
+  const statusLabels = { open: 'Open', in_progress: 'In progress', done: 'Done' };
+  let sessionId = null;
+  let callerKey = '';
+  let lastTicketId;
+  let busy = false;
+  let done = false;
+
+  function add(text, who, lang) {
     const div = document.createElement('div');
     div.className = 'msg ' + who;
     div.textContent = text;
-    log.appendChild(div);
-    div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (lang) div.lang = lang;
+    log.append(div);
+    if (who === 'caller') div.scrollIntoView({ block: 'nearest' });
   }
-  async function send(payload) {
-    const res = await fetch('/simulate', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionId, ...payload }),
-    });
-    const data = await res.json();
-    sessionId = data.sessionId;
-    add(data.text, 'agent');
-    if (data.ticket) {
-      ticketBox.style.display = 'block';
-      ticketBox.innerHTML = '';
-      const strong = document.createElement('strong');
-      strong.textContent = 'Ticket ' + data.ticket.id;
-      const rest = document.createElement('div');
-      rest.textContent = data.ticket.intent + ' · team: ' + data.ticket.team +
-        ' · urgency: ' + data.ticket.urgency + ' · callback: ' + (data.ticket.callbackNumber || '—');
-      ticketBox.append(strong, rest);
+
+  function updateControls() {
+    newCall.disabled = busy;
+    for (const button of turnButtons) button.disabled = busy || done;
+    input.readOnly = done;
+  }
+
+  async function send(payload, callerText, restart = false) {
+    if (busy || (done && !restart)) return;
+    busy = true;
+    updateControls();
+    requestStatus.hidden = true;
+    try {
+      const res = await fetch('/simulate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: restart ? undefined : sessionId ?? undefined, ...payload }),
+      });
+      if (!res.ok) throw new Error('Request failed');
+      const data = await res.json();
+      if (restart) {
+        const number = (payload.callerNumber ?? '').replace(/[०-९]/g, digit => String(digit.charCodeAt(0) - 0x0966));
+        const nextKey = number.replace(/\D/g, '').slice(-10);
+        if (!nextKey || nextKey !== callerKey) lastTicketId = undefined;
+        callerKey = nextKey;
+        log.replaceChildren();
+        ticketBox.replaceChildren();
+        ticketBox.hidden = true;
+      }
+      sessionId = data.sessionId;
+      done = data.done;
+      if (callerText) add(callerText, 'caller');
+      add(data.text, 'agent', data.language);
+      if (data.ticket) {
+        lastTicketId = data.ticket.id;
+        const strong = document.createElement('strong');
+        strong.textContent = 'Ticket ' + data.ticket.id;
+        const rest = document.createElement('div');
+        rest.textContent = [statusLabels[data.ticket.status], data.ticket.intent.replaceAll('_', ' '),
+          'Team ' + data.ticket.team, 'Urgency ' + data.ticket.urgency,
+          'Callback ' + (data.ticket.callbackNumber || '—')].join(' · ');
+        ticketBox.replaceChildren(strong, rest);
+        ticketBox.hidden = false;
+      }
+    } catch {
+      if (callerText && payload.message) input.value = callerText;
+      requestStatus.textContent = 'Could not reach the simulator. Please try again.';
+      requestStatus.hidden = false;
+    } finally {
+      busy = false;
+      updateControls();
     }
   }
-  document.getElementById('form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = document.getElementById('input');
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-    add(text, 'caller');
-    await send({ message: text });
+
+  document.getElementById('caller-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    await send({ callerNumber: phone.value.trim() }, '', true);
+    if (!done) input.focus();
   });
-  document.querySelectorAll('[data-say]').forEach((b) =>
-    b.addEventListener('click', async () => { add(b.dataset.say, 'caller'); await send({ message: b.dataset.say }); }));
-  document.querySelectorAll('[data-dtmf]').forEach((b) =>
-    b.addEventListener('click', async () => { add('Pressed ' + b.dataset.dtmf, 'caller'); await send({ dtmf: b.dataset.dtmf }); }));
-  send({});
+  document.getElementById('form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (busy || done || !text) return;
+    input.value = '';
+    void send({ message: text }, text);
+  });
+  document.querySelectorAll('[data-say]').forEach((button) =>
+    button.addEventListener('click', () => void send({ message: button.dataset.say }, button.dataset.say)));
+  document.querySelectorAll('[data-dtmf]').forEach((button) =>
+    button.addEventListener('click', () => void send({ dtmf: button.dataset.dtmf }, 'Pressed ' + button.dataset.dtmf)));
+  document.getElementById('status-sample').addEventListener('click', () => {
+    if (lastTicketId) {
+      const text = 'What is the status of ticket ' + lastTicketId + '?';
+      void send({ message: text }, text);
+    } else {
+      input.value = 'What is the status of ticket ';
+      input.focus();
+    }
+  });
+  void send({}, '', true);
 </script>
 </body>
 </html>

@@ -6,10 +6,29 @@ import {
   extractPhone,
   INTENT_TEAM,
   type Intent,
+  isExplicitConfirmation,
+  normalizeDigits,
 } from "./intents.js";
 import { detectLanguage, type Language } from "./language.js";
-import { classifyWithLlm } from "./llm.js";
-import { InMemoryTicketStore, spellForSpeech, type Ticket, type TicketStore } from "./tickets.js";
+import { type LlmConfig, orchestrateWithLlm } from "./llm.js";
+import {
+  InMemoryTicketStore,
+  SlotUnavailableError,
+  spellForSpeech,
+  type Ticket,
+  TicketStorageError,
+  type TicketStore,
+} from "./tickets.js";
+import {
+  availableSlots,
+  deterministicTool,
+  executeTool,
+  isBareTrackingId,
+  type ServiceSlot,
+  slotSummary,
+  type ToolResult,
+  ticketStatusText,
+} from "./tools.js";
 
 export type Stage =
   | "greeting"
@@ -34,6 +53,9 @@ export interface Session {
   ticket: Ticket | null;
   languageLockedHi: boolean;
   callbackRejected: boolean;
+  pendingSlot?: ServiceSlot;
+  offeredSlots?: ServiceSlot[];
+  returningTicket?: Ticket;
 }
 
 export interface AgentReply {
@@ -47,7 +69,7 @@ export interface AgentReply {
 export interface AgentOptions {
   business?: BusinessConfig;
   store?: TicketStore;
-  llm?: { apiKey: string; baseUrl: string; model: string } | null;
+  llm?: LlmConfig | null;
   maxTurns?: number;
   fetchFn?: typeof fetch;
 }
@@ -123,10 +145,6 @@ const T = {
     en: "Thank you for calling. Have a good day!",
     hi: "कॉल करने के लिए धन्यवाद। आपका दिन शुभ हो!",
   },
-  turnCap: {
-    en: "I will create a ticket with what I have so the team can help you directly.",
-    hi: "मैं अब तक की जानकारी से टिकट बना देता हूँ ताकि टीम सीधे आपकी मदद कर सके।",
-  },
 };
 
 function isCancel(text: string): boolean {
@@ -135,6 +153,13 @@ function isCancel(text: string): boolean {
     text.includes("रद्द") ||
     /band karo|chhodo/i.test(text)
   );
+}
+
+export function welcomeBackGreeting(ticket: Ticket): string {
+  const status = ticketStatusText(ticket, ticket.language);
+  return ticket.language === "hi"
+    ? `फिर से स्वागत है। ${status} आज मैं आपकी क्या मदद करूँ?`
+    : `Welcome back. ${status} How can I help today?`;
 }
 
 export class Agent {
@@ -158,9 +183,17 @@ export class Agent {
     channel: "voice" | "simulator",
     callerNumber: string | null = null,
   ): Session {
+    const digits =
+      typeof callerNumber === "string" && !/anonymous|unknown/i.test(callerNumber)
+        ? normalizeDigits(callerNumber)
+        : "";
+    const knownCaller = digits.length >= 7 && digits.length <= 15 ? digits : null;
+    const returningTicket = knownCaller
+      ? this.store.findLatestOpenByCaller(knownCaller)
+      : undefined;
     const session: Session = {
       id,
-      language: "en",
+      language: returningTicket?.language ?? "en",
       stage: "await_intent",
       intent: null,
       detail: null,
@@ -168,10 +201,8 @@ export class Agent {
       urgency: "normal",
       turns: 0,
       channel,
-      callerNumber:
-        typeof callerNumber === "string" && callerNumber && !/anonymous|unknown/i.test(callerNumber)
-          ? callerNumber.replace(/[^\d+]/g, "")
-          : null,
+      callerNumber: knownCaller,
+      returningTicket,
       ticket: null,
       languageLockedHi: false,
       callbackRejected: false,
@@ -189,7 +220,12 @@ export class Agent {
   }
 
   greeting(session: Session): AgentReply {
-    return this.reply(session, T.greeting[session.language](this.business.name));
+    return this.reply(
+      session,
+      session.returningTicket
+        ? welcomeBackGreeting(session.returningTicket)
+        : T.greeting[session.language](this.business.name),
+    );
   }
 
   getSession(id: string): Session | undefined {
@@ -206,8 +242,44 @@ export class Agent {
     };
   }
 
+  silenceReply(session: Session, count: number): AgentReply {
+    const lang = session.language;
+    if (count >= 3 || session.stage === "done") {
+      session.stage = "done";
+      return this.reply(
+        session,
+        session.ticket ? T.ticketDone[lang](session.ticket) : T.goodbye[lang],
+      );
+    }
+    const hindi = lang === "hi";
+    const enteringNumber = session.stage === "await_callback" && !!session.callbackNumber;
+    const keys = hindi
+      ? `${enteringNumber ? "नंबर पूरा करने के बाद, " : ""}अंग्रेज़ी के लिए 1 या हिंदी के लिए 2 दबाएँ।`
+      : (enteringNumber ? "After entering the number, press" : "Press") +
+        " 1 for English or 2 for Hindi.";
+    const check = hindi ? "क्या आप अभी भी लाइन पर हैं?" : "Are you still there?";
+    if (count === 2) return this.reply(session, `${check} ${keys}`);
+    const prompt = {
+      greeting: T.askIntent[lang],
+      await_intent: T.askIntent[lang],
+      await_detail: T.askDetail[lang](session.intent ?? "other"),
+      await_callback: enteringNumber
+        ? hindi
+          ? "बाकी अंक दबाएँ या पूरा नंबर बोलें।"
+          : "Enter the remaining digits or say the full number."
+        : hindi
+          ? "कृपया अपना कॉल बैक नंबर बोलें।"
+          : "Please say your callback number.",
+      await_confirm: hindi
+        ? "क्या जानकारी सही है? हाँ या नहीं कहें।"
+        : "Are the details correct? Please say yes or no.",
+      await_ticket_offer: T.offerTicket[lang],
+    }[session.stage];
+    return this.reply(session, `${check} ${prompt} ${keys}`);
+  }
+
   /** DTMF digit from keypad. 1/2 at intent stage forces language. */
-  async handleDtmf(session: Session, digit: string): Promise<AgentReply> {
+  async handleDtmf(session: Session, digit: string, languageShortcut = false): Promise<AgentReply> {
     if (!/^[0-9*#]$/.test(digit)) {
       return this.reply(session, T.askIntent[session.language]);
     }
@@ -216,7 +288,7 @@ export class Agent {
       session.stage = "done";
       return this.reply(session, T.goodbye[session.language]);
     }
-    if (session.stage === "await_callback") {
+    if (session.stage === "await_callback" && !(languageShortcut && /^[12]$/.test(digit))) {
       if (digit === "*") {
         session.callbackNumber = null;
         return this.reply(session, T.askCallback[session.language]);
@@ -241,8 +313,12 @@ export class Agent {
         session.stage === "await_detail"
           ? T.askDetail[session.language](session.intent ?? "other")
           : session.stage === "await_confirm"
-            ? T.confirm[session.language](session.detail ?? "", session.callbackNumber)
-            : T.askIntent[session.language];
+            ? T.confirm[session.language](this.confirmationDetail(session), session.callbackNumber)
+            : session.stage === "await_callback"
+              ? T.askCallback[session.language]
+              : session.stage === "await_ticket_offer"
+                ? T.offerTicket[session.language]
+                : T.askIntent[session.language];
       return this.reply(session, prompt);
     }
     return this.reply(session, T.askIntent[session.language]);
@@ -250,13 +326,19 @@ export class Agent {
 
   private queues = new Map<string, Promise<unknown>>();
 
-  async handleTurn(session: Session, rawText: string, twilioLang?: string): Promise<AgentReply> {
+  async handleTurn(
+    session: Session,
+    rawText: string,
+    twilioLang?: string,
+    signal?: AbortSignal,
+  ): Promise<AgentReply> {
     const prev = this.queues.get(session.id) ?? Promise.resolve();
-    const run = prev.then(() => this.handleTurnInner(session, rawText, twilioLang));
-    this.queues.set(
-      session.id,
-      run.catch(() => {}),
-    );
+    const run = prev.then(() => this.handleTurnInner(session, rawText, twilioLang, signal));
+    const queued = run.catch(() => {});
+    this.queues.set(session.id, queued);
+    void queued.then(() => {
+      if (this.queues.get(session.id) === queued) this.queues.delete(session.id);
+    });
     return run;
   }
 
@@ -264,29 +346,32 @@ export class Agent {
     session: Session,
     rawText: string,
     twilioLang?: string,
+    signal?: AbortSignal,
   ): Promise<AgentReply> {
+    if (signal?.aborted) return this.reply(session, "");
     const text = (typeof rawText === "string" ? rawText : "").trim().slice(0, 1000);
     session.turns += 1;
 
     // Language follows the caller. Hindi evidence always wins; a bare
-    // English yes/no keeps the current language.
+    // English yes/no or a bare tracking ID keeps the current language.
     if (text && /[a-zA-Z\u0900-\u097F]/.test(text)) {
       const detected = detectLanguage(text, twilioLang);
       if (detected === "hi") session.language = "hi";
-      else if (detectYesNo(text) === null && !session.languageLockedHi) session.language = "en";
+      else if (detectYesNo(text) === null && !session.languageLockedHi && !isBareTrackingId(text)) {
+        session.language = "en";
+      }
     }
     if (detectUrgency(text) === "high" && !/\b(not|no)\b[^.]*\b(urgent|emergency)\b/i.test(text))
       session.urgency = "high";
 
     if (session.turns > this.maxTurns && session.stage !== "done") {
-      if (detectYesNo(text) === "no" || isCancel(text)) {
-        session.stage = "done";
-        return this.reply(session, T.goodbye[session.language]);
-      }
-      if (session.intent && session.detail) {
-        if ((session.callbackNumber ?? "").length < 7) session.callbackNumber = null;
-        const done = this.createTicket(session);
-        return this.reply(session, `${T.turnCap[session.language]} ${done}`);
+      // Honor an explicit confirmation already requested at the turn limit.
+      if (session.stage === "await_confirm" && isExplicitConfirmation(text) && !isCancel(text)) {
+        const corrected = extractPhone(text);
+        if (!corrected || corrected === session.callbackNumber) {
+          const confirmed = this.confirmTicket(session);
+          if (confirmed.done) return confirmed;
+        }
       }
       session.stage = "done";
       return this.reply(session, T.goodbye[session.language]);
@@ -298,7 +383,7 @@ export class Agent {
 
     switch (session.stage) {
       case "await_intent":
-        return this.onIntent(session, text);
+        return this.onIntent(session, text, signal);
       case "await_detail":
         return this.onDetail(session, text);
       case "await_callback":
@@ -306,46 +391,71 @@ export class Agent {
       case "await_confirm":
         return this.onConfirm(session, text);
       case "await_ticket_offer":
-        return this.onTicketOffer(session, text);
+        return this.onTicketOffer(session, text, signal);
       case "done":
         return this.reply(session, T.goodbye[session.language]);
       default:
-        return this.onIntent(session, text);
+        return this.onIntent(session, text, signal);
     }
   }
 
-  private async classify(
+  private async onIntent(
     session: Session,
     text: string,
-  ): Promise<{ intent: Intent; detail?: string }> {
-    const det = detectIntent(text);
-    if (det.confidence >= 0.75 || !this.llm) return { intent: det.intent };
-    const llm = await classifyWithLlm(text, this.llm, this.fetchFn);
-    if (llm) {
-      if (llm.urgency === "high") session.urgency = "high";
-      return { intent: llm.intent, detail: llm.detail };
-    }
-    return { intent: det.intent };
-  }
-
-  private async onIntent(session: Session, text: string): Promise<AgentReply> {
+    signal?: AbortSignal,
+  ): Promise<AgentReply> {
     if (!text) return this.reply(session, T.askIntent[session.language]);
-    const { intent } = await this.classify(session, text);
+    const { intent, confidence } = detectIntent(text);
+    if (intent === "booking" && /^(?:what|which)\b.*\b(?:slots?|times?)\b/i.test(text)) {
+      return this.offerAnotherSlot(session, "");
+    }
+    const tool = deterministicTool(text, intent === "booking");
+    const result = tool && executeTool(tool, this.store, session.language, text);
+    if (result) return this.applyToolResult(session, result);
+
+    const question =
+      /\?|^\s*(?:what|where|when|how|do|does|is|are|can|could|which)\b|क्या|कहाँ|कब|कैसे/i.test(text);
+    const offScript = question && intent !== "hours_location" && intent !== "pricing";
+    if (this.llm && (confidence < 0.75 || offScript)) {
+      const lang = session.language;
+      const business = this.business;
+      const slots = availableSlots(this.store)
+        .map((slot) => slot.label.en)
+        .join(", ");
+      const facts =
+        lang === "hi"
+          ? `${business.hoursHi} ${business.addressHi} ${business.pricingHi}`
+          : `${business.hoursEn} ${business.addressEn} ${business.pricingEn}`;
+      const context = `Reply in ${lang === "hi" ? "Hindi (Devanagari)" : "English"}. Business: ${business.name}. ${facts} Available demo service times: ${slots || "none"}.`;
+      const action = await orchestrateWithLlm(text, context, this.llm, this.fetchFn, signal);
+      if (signal?.aborted) return this.reply(session, "");
+      if (action?.kind === "tool") {
+        const executed = executeTool(action.call, this.store, lang, text);
+        if (executed) return this.applyToolResult(session, executed);
+      } else if (
+        action?.kind === "answer" &&
+        question &&
+        (intent === "other" || intent === "hours_location" || intent === "pricing") &&
+        !/\b(?:is|are|was|were|has been|have been) (?:confirmed|booked|reserved|created)\b|बुक हो गया|पुष्टि हो गई|बना दिया/i.test(
+          action.text,
+        )
+      ) {
+        return this.offerTicket(session, action.text, intent);
+      }
+    }
     session.intent = intent;
 
     if (intent === "hours_location") {
-      session.stage = "await_ticket_offer";
       const info =
         session.language === "hi"
           ? `${this.business.hoursHi} ${this.business.addressHi}`
           : `${this.business.hoursEn} ${this.business.addressEn}`;
-      return this.reply(session, `${info} ${T.offerTicket[session.language]}`);
+      return this.offerTicket(session, info, intent);
     }
     if (intent === "pricing" && text.split(/\s+/).length <= 6) {
       // Vague pricing ask: answer generally, then offer ticket.
-      session.stage = "await_ticket_offer";
       const info = session.language === "hi" ? this.business.pricingHi : this.business.pricingEn;
-      return this.reply(session, `${info} ${T.offerTicket[session.language]}`);
+      return this.offerTicket(session, info, intent);
     }
     if (intent === "other" && text.split(/\s+/).length <= 4) {
       session.intent = null;
@@ -363,6 +473,11 @@ export class Agent {
   private onDetail(session: Session, text: string): AgentReply {
     if (!text || (text.split(/\s+/).length <= 2 && detectYesNo(text) !== null)) {
       return this.reply(session, T.askDetail[session.language](session.intent ?? "other"));
+    }
+    const tool = deterministicTool(text, session.intent === "booking", session.offeredSlots);
+    const result = tool && executeTool(tool, this.store, session.language, text);
+    if (result && (tool?.name !== "lookup_order" || session.intent === "order_status")) {
+      return this.applyToolResult(session, result);
     }
     session.detail = text;
     return this.afterDetail(session);
@@ -387,11 +502,58 @@ export class Agent {
     return this.toConfirm(session);
   }
 
+  private offerTicket(session: Session, text: string, intent: Intent): AgentReply {
+    session.intent = intent;
+    session.stage = "await_ticket_offer";
+    return this.reply(session, `${text} ${T.offerTicket[session.language]}`);
+  }
+
+  private offerAnotherSlot(session: Session, text: string): AgentReply {
+    session.pendingSlot = undefined;
+    session.detail = null;
+    session.intent = "booking";
+    const lang = session.language;
+    session.offeredSlots = availableSlots(this.store).slice(0, 2);
+    const labels = session.offeredSlots.map((slot) => slot.label[lang]);
+    if (!labels.length) {
+      return this.offerTicket(
+        session,
+        lang === "hi"
+          ? "अगले दो दिनों के सभी समय बुक हैं।"
+          : "All slots for the next two days are booked.",
+        "booking",
+      );
+    }
+    session.stage = "await_detail";
+    const alternatives =
+      lang === "hi"
+        ? `आप ${labels.join(" या ")} चुन सकते हैं। कौन सा समय सही रहेगा?`
+        : `I can offer ${labels.join(" or ")}. Which time works for you?`;
+    return this.reply(session, `${text} ${alternatives}`.trim());
+  }
+
+  private applyToolResult(session: Session, result: ToolResult): AgentReply {
+    if (result.kind === "read") return this.offerTicket(session, result.text, result.intent);
+    if (result.kind === "unavailable") return this.offerAnotherSlot(session, result.text);
+    session.intent = result.intent;
+    session.detail = result.detail;
+    session.pendingSlot = result.slot;
+    session.offeredSlots = undefined;
+    if (result.urgency === "high") session.urgency = "high";
+    return this.afterDetail(session);
+  }
+
+  private confirmationDetail(session: Session): string {
+    return session.pendingSlot
+      ? slotSummary(session.pendingSlot, session.language)
+      : (session.detail ?? "");
+  }
+
   private toConfirm(session: Session): AgentReply {
     session.stage = "await_confirm";
     return this.reply(
       session,
-      T.confirm[session.language](session.detail ?? "", session.callbackNumber),
+      T.confirm[session.language](this.confirmationDetail(session), session.callbackNumber),
     );
   }
 
@@ -404,18 +566,23 @@ export class Agent {
     const yn = detectYesNo(text);
     if (yn === "no") {
       session.detail = null;
+      session.pendingSlot = undefined;
       session.callbackNumber = null;
       session.callbackRejected = true;
       session.stage = "await_detail";
       return this.reply(session, T.reAskDetail[session.language]);
     }
-    if (yn === "yes") {
-      return this.reply(session, this.createTicket(session));
+    if (isExplicitConfirmation(text)) {
+      return this.confirmTicket(session);
     }
     return this.toConfirm(session);
   }
 
-  private async onTicketOffer(session: Session, text: string): Promise<AgentReply> {
+  private async onTicketOffer(
+    session: Session,
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<AgentReply> {
     const yn = detectYesNo(text);
     if (yn === "yes") {
       if (!session.intent || session.intent === "hours_location") {
@@ -430,23 +597,54 @@ export class Agent {
     }
     // New request instead of yes/no: reclassify.
     session.stage = "await_intent";
-    return this.onIntent(session, text);
+    return this.onIntent(session, text, signal);
   }
 
-  private createTicket(session: Session): string {
+  private confirmTicket(session: Session): AgentReply {
     const intent = session.intent ?? "other";
     if (intent === "human_handoff") session.urgency = "high";
-    const ticket = this.store.create({
-      intent,
-      team: INTENT_TEAM[intent],
-      urgency: session.urgency,
-      detail: session.detail ?? "",
-      callbackNumber: session.callbackNumber,
-      language: session.language,
-      channel: session.channel,
-    });
+    const hindi = session.language === "hi";
+    const slot = session.pendingSlot;
+    let ticket: Ticket;
+    try {
+      if (slot && Date.parse(slot.id) <= Date.now()) throw new SlotUnavailableError();
+      ticket = this.store.create(
+        {
+          intent,
+          team: INTENT_TEAM[intent],
+          urgency: session.urgency,
+          detail: session.detail ?? "",
+          callbackNumber: session.callbackNumber,
+          callerNumber: session.callerNumber,
+          language: session.language,
+          channel: session.channel,
+        },
+        slot?.id,
+      );
+    } catch (error) {
+      if (error instanceof SlotUnavailableError) {
+        return this.offerAnotherSlot(
+          session,
+          hindi ? "यह समय अब उपलब्ध नहीं है।" : "That slot is no longer available.",
+        );
+      }
+      if (error instanceof TicketStorageError) {
+        return this.reply(
+          session,
+          hindi
+            ? "अभी टिकट सेव नहीं हो पाया। फिर कोशिश करने के लिए हाँ कहें।"
+            : "I couldn't save the ticket. Please say yes to try again.",
+        );
+      }
+      throw error;
+    }
     session.ticket = ticket;
     session.stage = "done";
-    return T.ticketDone[session.language](ticket);
+    const reserved = slot
+      ? hindi
+        ? `आपका समय ${slot.label.hi} के लिए बुक है। `
+        : `Your service visit is reserved for ${slot.label.en}. `
+      : "";
+    return this.reply(session, reserved + T.ticketDone[session.language](ticket));
   }
 }

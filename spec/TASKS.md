@@ -25,3 +25,12 @@
 - [ ] <3 min YouTube demo (live call in first 15s) — pending Pintu.
 - [ ] Pre-submission review with Pintu, then Devpost filing before 25 Jan 2027 5pm PT.
 - [ ] Balance/availability check for judging window 4–16 Feb 2027.
+
+## WIN slices A–E
+
+- [x] A. Add Twilio speech hints and echo filtering, silence recovery, interruption acknowledgement, and latency handling.
+- [x] B. Add LLM tool orchestration and deterministic order, tracking ID, and booking paths. Confirm before saving any write.
+- [x] C. Store tickets and reservations in a JSON file and add the authenticated owner view and status API.
+- [x] D. Match returning callers by phone and share the same English or Hindi greeting across TwiML and the simulator.
+- [x] E. Add simulator samples and document the judge script, owner view, configuration, and F1 limits.
+- [ ] Configure the live LLM and verify the full flow on a Twilio call from Pintu's phone.

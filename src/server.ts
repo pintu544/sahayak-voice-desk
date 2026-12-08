@@ -1,19 +1,39 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
-import { Agent } from "./agent.js";
+import { Agent, welcomeBackGreeting } from "./agent.js";
 import { type AppConfig, loadConfig } from "./config.js";
+import { normalizeDigits, stripPhoneNumbers } from "./intents.js";
 import { RelayHandler } from "./relay.js";
+import { FileTicketStore, isTicketStatus, type Ticket, type TicketStore } from "./tickets.js";
 import { buildTwiml, signedRelayUrl, validateTwilioSignature } from "./twiml.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(here, "..", "..", "public");
 
-export function createApp(config: AppConfig = loadConfig()) {
-  const agent = new Agent({ llm: config.llm, maxTurns: config.maxTurns });
+function maskedNumber(number: string | null): string | null {
+  const digits = normalizeDigits(number);
+  return digits ? `•••• ${digits.slice(-4)}` : null;
+}
+
+function ownerTicket(ticket: Ticket): Ticket {
+  return {
+    ...ticket,
+    detail: stripPhoneNumbers(ticket.detail),
+    callbackNumber: maskedNumber(ticket.callbackNumber),
+    callerNumber: maskedNumber(ticket.callerNumber),
+  };
+}
+
+export function createApp(
+  config: AppConfig = loadConfig(),
+  store: TicketStore = new FileTicketStore(config.ticketStorePath),
+) {
+  const agent = new Agent({ llm: config.llm, maxTurns: config.maxTurns, store });
+  const adminAuth = Buffer.from(config.adminToken ? `Bearer ${config.adminToken}` : "");
   const hits = new Map<string, { count: number; reset: number }>();
   function rateLimit(ip: string): boolean {
     const now = Date.now();
@@ -54,26 +74,65 @@ export function createApp(config: AppConfig = loadConfig()) {
       if (req.method === "GET" && url.pathname === "/health") {
         return sendJson(res, 200, { ok: true, service: "sahayak-voice-desk" });
       }
-      if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/simulator")) {
-        const html = await readFile(join(publicDir, "index.html"), "utf8");
+      if (req.method === "GET" && ["/", "/simulator", "/owner"].includes(url.pathname)) {
+        const html = await readFile(
+          join(publicDir, url.pathname === "/owner" ? "owner.html" : "index.html"),
+          "utf8",
+        );
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         return res.end(html);
       }
-      if (req.method === "GET" && url.pathname === "/tickets") {
-        if (!config.adminToken) return sendJson(res, 403, { error: "disabled" });
-        const auth = req.headers.authorization ?? "";
-        if (auth !== `Bearer ${config.adminToken}`)
+      const ticketPath = req.method === "PATCH" && url.pathname.match(/^\/tickets\/([^/]+)$/);
+      const listTickets = req.method === "GET" && url.pathname === "/tickets";
+      if (listTickets || ticketPath) {
+        res.setHeader("cache-control", "no-store");
+        if (!adminAuth.length) return sendJson(res, 403, { error: "disabled" });
+        const auth = Buffer.from(req.headers.authorization ?? "");
+        if (auth.length !== adminAuth.length || !timingSafeEqual(auth, adminAuth))
           return sendJson(res, 401, { error: "unauthorized" });
-        return sendJson(res, 200, { tickets: agent.store.list() });
+        const forOwner = url.searchParams.get("view") === "owner";
+        if (!ticketPath) {
+          const tickets = store.list();
+          return sendJson(res, 200, { tickets: forOwner ? tickets.map(ownerTicket) : tickets });
+        }
+        const raw = await readBody(req);
+        let body: unknown;
+        let id: string;
+        try {
+          body = JSON.parse(raw);
+          id = decodeURIComponent(ticketPath[1]);
+        } catch {
+          return sendJson(res, 400, { error: "bad request" });
+        }
+        if (
+          !body ||
+          typeof body !== "object" ||
+          !("status" in body) ||
+          Object.keys(body).length !== 1 ||
+          !isTicketStatus(body.status)
+        ) {
+          return sendJson(res, 400, { error: "bad status" });
+        }
+        const ticket = store.updateStatus(id, body.status);
+        return ticket
+          ? sendJson(res, 200, { ticket: forOwner ? ownerTicket(ticket) : ticket })
+          : sendJson(res, 404, { error: "ticket not found" });
       }
       if (req.method === "POST" && url.pathname === "/simulate") {
+        res.setHeader("cache-control", "no-store");
         if (!rateLimit(req.socket.remoteAddress ?? "?"))
           return sendJson(res, 429, { error: "rate limited" });
-        const parsed: unknown = JSON.parse((await readBody(req)) || "{}");
+        const raw = await readBody(req);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw || "{}");
+        } catch {
+          return sendJson(res, 400, { error: "bad body" });
+        }
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
           return sendJson(res, 400, { error: "bad body" });
         const body = parsed as Record<string, unknown>;
-        for (const k of ["sessionId", "message", "lang", "dtmf"]) {
+        for (const k of ["sessionId", "message", "lang", "dtmf", "callerNumber"]) {
           if (body[k] !== undefined && typeof body[k] !== "string")
             return sendJson(res, 400, { error: `bad ${k}` });
         }
@@ -81,7 +140,11 @@ export function createApp(config: AppConfig = loadConfig()) {
         const existing = sessionId ? agent.getSession(sessionId) : undefined;
         let session = existing && existing.channel === "simulator" ? existing : undefined;
         if (!session) {
-          session = agent.startSession(`sim-${randomUUID()}`, "simulator");
+          session = agent.startSession(
+            `sim-${randomUUID()}`,
+            "simulator",
+            body.callerNumber as string | undefined,
+          );
           if (!body.message && !body.dtmf) {
             const greet = agent.greeting(session);
             return sendJson(res, 200, { sessionId: session.id, ...greet });
@@ -98,8 +161,8 @@ export function createApp(config: AppConfig = loadConfig()) {
       }
       if (url.pathname === "/twiml" && (req.method === "POST" || req.method === "GET")) {
         const raw = req.method === "POST" ? await readBody(req) : "";
+        const params = Object.fromEntries(new URLSearchParams(raw));
         if (config.twilioAuthToken) {
-          const params = Object.fromEntries(new URLSearchParams(raw));
           const signature = req.headers["x-twilio-signature"] as string | undefined;
           const fullUrl = `${publicBase(req)}${url.pathname}${url.search}`;
           if (!validateTwilioSignature(fullUrl, params, signature, config.twilioAuthToken)) {
@@ -109,8 +172,15 @@ export function createApp(config: AppConfig = loadConfig()) {
         }
         const base = publicBase(req);
         const wsUrl = `${base.replace(/^http/, "ws")}/relay`;
-        res.writeHead(200, { "content-type": "text/xml" });
-        return res.end(buildTwiml({ websocketUrl: wsUrl }));
+        const returningTicket = store.findLatestOpenByCaller(normalizeDigits(params.From));
+        res.writeHead(200, { "content-type": "text/xml", "cache-control": "no-store" });
+        return res.end(
+          buildTwiml({
+            websocketUrl: wsUrl,
+            welcomeGreeting: returningTicket ? welcomeBackGreeting(returningTicket) : undefined,
+            welcomeLanguage: returningTicket?.language === "hi" ? "hi-IN" : undefined,
+          }),
+        );
       }
       res.writeHead(404, { "content-type": "text/plain" });
       return res.end("Not found");
@@ -138,7 +208,11 @@ export function createApp(config: AppConfig = loadConfig()) {
       }
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      const handler = new RelayHandler(agent, (m) => console.log(m));
+      const send = (msg: unknown) => {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+      };
+      const handler = new RelayHandler(agent, (m) => console.log(m), { emit: send });
+      ws.on("close", () => handler.dispose());
       ws.on("message", async (data) => {
         let parsed: unknown;
         try {
@@ -148,9 +222,7 @@ export function createApp(config: AppConfig = loadConfig()) {
         }
         try {
           const outbound = await handler.handle(parsed);
-          for (const msg of outbound) {
-            if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
-          }
+          for (const msg of outbound) send(msg);
         } catch (err) {
           console.error("relay handler error", err instanceof Error ? err.message : err);
         }

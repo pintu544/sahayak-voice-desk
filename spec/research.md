@@ -45,3 +45,9 @@ Researched 8 Dec 2026 IST from official sources. Latest docs override memory.
 
 ## Verdict
 Winnable angle is language-switching + complete ticket workflow, not feature count. Slice 1 proves the brain + relay protocol locally; the live-call slice (number + deploy) is where design/implementation points are actually earned, so it must happen early enough to test Hindi on a real call.
+
+## WIN implementation references (8 Dec 2026)
+
+- Twilio documents comma-separated hints, provider echo filtering, and partial prompts with `last=false`. Partial prompts let the relay reset its silence timer during caller speech. https://www.twilio.com/docs/voice/twiml/connect/conversationrelay#conversationrelay-attributes
+- Conversation Relay uses the first text token's `lang` for the whole reply, so the filler uses the language of the active turn. https://www.twilio.com/docs/voice/conversationrelay/websocket-messages#text-tokens-message
+- Chat Completions uses function schemas in `tools` and returns JSON-encoded arguments in `message.tool_calls`. The app validates those arguments before dispatch. https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create

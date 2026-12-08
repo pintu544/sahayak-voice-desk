@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owner tickets · Sahayak Voice Desk</title>
+<style>
+  :root { color-scheme: light dark; --accent:#b34700; --on-accent:#fff; --bg:#fffaf4; --card:#fff; --ink:#221a14; --muted:#6b5d52; --line:#e8dccf; --error:#a52d26; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#171310; --card:#221c17; --ink:#f3e9de; --muted:#b8a695; --line:#3a2f26; --accent:#ff8a3d; --on-accent:#221105; --error:#ff9f91; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:1rem/1.5 system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-inline-size:88rem; margin-inline:auto; padding:clamp(1rem,4vw,3rem); }
+  header { display:flex; align-items:baseline; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
+  h1 { font-size:1.75rem; margin:0; letter-spacing:-.02em; }
+  h2 { font-size:1.125rem; margin:0; }
+  a { color:var(--accent); text-underline-offset:.18em; }
+  label { display:block; font-weight:600; margin-block-end:.4rem; }
+  :is(button,input) { font:inherit; border-radius:.65rem; padding:.55rem .8rem; }
+  button { cursor:pointer; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  button:hover { border-color:var(--accent); }
+  button:disabled { opacity:.6; cursor:wait; }
+  input { min-inline-size:0; width:100%; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  .sign-in { margin-block-start:2rem; max-inline-size:28rem; }
+  .sign-in div { display:flex; gap:.65rem; }
+  .sign-in button { flex:none; background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
+  .message { color:var(--muted); min-block-size:1.5em; margin-block:.75rem; }
+  .message[data-error] { color:var(--error); }
+  .ticket-header { display:flex; justify-content:space-between; align-items:center; gap:.75rem; margin-block:1.5rem .75rem; }
+  .table-region { overflow:auto; max-block-size:65vh; border:1px solid var(--line); border-radius:.85rem; background:var(--card); padding:.5rem; }
+  table { width:100%; border-collapse:separate; border-spacing:0; text-align:start; font-size:.89rem; }
+  th, td { text-align:start; padding:.75rem; vertical-align:top; border-block-end:1px solid var(--line); }
+  thead { position:sticky; inset-block-start:0; z-index:2; background:var(--bg); color:var(--muted); }
+  tbody th { position:sticky; inset-inline-start:0; background:var(--card); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  tbody tr:last-child > * { border-block-end:0; }
+  .detail { min-inline-size:14rem; max-inline-size:35rem; overflow-wrap:anywhere; }
+  .compact { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .status { font-weight:650; }
+  .urgency-high { color:var(--error); font-weight:650; }
+  .visually-hidden { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Owner tickets</h1>
+    <a href="/">Call simulator</a>
+  </header>
+  <form id="sign-in" class="sign-in" method="post">
+    <label for="token">Admin token</label>
+    <div>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" required>
+      <button type="submit">View tickets</button>
+    </div>
+  </form>
+  <section id="dashboard" hidden>
+    <div class="ticket-header">
+      <h2 id="count">Tickets</h2>
+      <button id="sign-out" type="button">Sign out</button>
+    </div>
+    <div class="table-region" tabindex="0" role="region" aria-label="Ticket list" id="table-region" hidden>
+      <table>
+        <caption class="visually-hidden">Tickets, newest first</caption>
+        <thead>
+          <tr>
+            <th scope="col">Tracking ID</th>
+            <th scope="col">Status</th>
+            <th scope="col">Action</th>
+            <th scope="col">Created</th>
+            <th scope="col">Intent</th>
+            <th scope="col">Team</th>
+            <th scope="col">Urgency</th>
+            <th scope="col">Language</th>
+            <th scope="col">Detail</th>
+            <th scope="col">Callback</th>
+            <th scope="col">Caller</th>
+          </tr>
+        </thead>
+        <tbody id="tickets"></tbody>
+      </table>
+    </div>
+  </section>
+  <p id="message" class="message" role="status"></p>
+</main>
+<script>
+  const signIn = document.getElementById('sign-in');
+  const input = document.getElementById('token');
+  const dashboard = document.getElementById('dashboard');
+  const tableRegion = document.getElementById('table-region');
+  const count = document.getElementById('count');
+  const rows = document.getElementById('tickets');
+  const message = document.getElementById('message');
+  const signOut = document.getElementById('sign-out');
+  const storageKey = 'sahayak-owner-token';
+  const statusLabels = { open: 'Open', in_progress: 'In progress', done: 'Done' };
+  const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  let token = sessionStorage.getItem(storageKey);
+  let refreshing = false;
+  let saving = false;
+  let revision = 0;
+  let currentTickets = null;
+
+  function announce(text, error = false) {
+    if (message.textContent !== text) message.textContent = text;
+    message.toggleAttribute('data-error', error);
+  }
+
+  function clearAccess(text, error = false) {
+    sessionStorage.removeItem(storageKey);
+    token = null;
+    input.value = '';
+    signIn.hidden = false;
+    dashboard.hidden = true;
+    tableRegion.hidden = true;
+    rows.replaceChildren();
+    currentTickets = null;
+    revision++;
+    announce(text, error);
+    input.focus();
+  }
+
+  function addCell(row, text, className = '') {
+    const cell = row.insertCell();
+    cell.className = className;
+    cell.textContent = text;
+    return cell;
+  }
+
+  function render(tickets) {
+    if (JSON.stringify(tickets) === JSON.stringify(currentTickets)) return;
+    currentTickets = tickets;
+    const focused = document.activeElement?.dataset.ticketId;
+    let focusTarget;
+    const content = document.createDocumentFragment();
+    for (const ticket of tickets.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+      const row = document.createElement('tr');
+      const id = document.createElement('th');
+      id.scope = 'row';
+      id.textContent = ticket.id;
+      row.append(id);
+      addCell(row, statusLabels[ticket.status], 'status compact');
+      const action = addCell(row, '', 'compact');
+      if (ticket.status !== 'done') {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.ticketId = ticket.id;
+        button.textContent = 'Mark done';
+        button.setAttribute('aria-label', 'Mark done ' + ticket.id);
+        action.append(button);
+        if (focused === ticket.id) focusTarget = button;
+      }
+      const time = document.createElement('time');
+      time.dateTime = ticket.createdAt;
+      time.textContent = dateFormat.format(new Date(ticket.createdAt));
+      addCell(row, '', 'compact').append(time);
+      addCell(row, ticket.intent.replaceAll('_', ' '));
+      addCell(row, ticket.team);
+      addCell(row, ticket.urgency === 'high' ? 'High' : 'Normal', ticket.urgency === 'high' ? 'urgency-high' : '');
+      addCell(row, ticket.language === 'hi' ? 'Hindi' : 'English');
+      addCell(row, ticket.detail || '—', 'detail').lang = ticket.language;
+      addCell(row, ticket.callbackNumber || '—', 'compact');
+      addCell(row, ticket.callerNumber || '—', 'compact');
+      content.append(row);
+    }
+    rows.replaceChildren(content);
+    const total = tickets.length;
+    count.textContent = total === 1 ? '1 ticket' : total + ' tickets';
+    tableRegion.hidden = total === 0;
+    if (focused) (focusTarget ?? tableRegion).focus({ preventScroll: true });
+  }
+
+  async function request(path, options = {}) {
+    const access = token;
+    const response = await fetch(path, {
+      ...options,
+      cache: 'no-store',
+      headers: { ...options.headers, Authorization: 'Bearer ' + access },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (access !== token) return null;
+    if (response.status === 401 || response.status === 403) {
+      clearAccess(response.status === 401 ? 'The admin token is incorrect. Enter it again.' : 'Owner access is disabled.', true);
+      return null;
+    }
+    if (!response.ok) throw new Error('Ticket request failed');
+    return response.json();
+  }
+
+  async function refresh() {
+    if (!token || refreshing || saving) return;
+    refreshing = true;
+    signIn.querySelector('button').disabled = true;
+    const access = token;
+    const requestedRevision = revision;
+    try {
+      const data = await request('/tickets?view=owner');
+      if (!data || access !== token || requestedRevision !== revision) return;
+      signIn.hidden = true;
+      dashboard.hidden = false;
+      render(data.tickets);
+      announce(data.tickets.length ? '' : 'New tickets will appear here after callers confirm them.');
+    } catch {
+      if (access === token && requestedRevision === revision) announce('Could not load tickets. The page will retry in a few seconds.', true);
+    } finally {
+      refreshing = false;
+      signIn.querySelector('button').disabled = false;
+    }
+  }
+
+  signIn.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (refreshing) return;
+    const entered = input.value.trim();
+    if (!entered) return;
+    token = entered;
+    sessionStorage.setItem(storageKey, token);
+    input.value = '';
+    announce('Loading tickets…');
+    void refresh();
+  });
+  signOut.addEventListener('click', () => clearAccess('Signed out.'));
+  rows.addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-ticket-id]');
+    if (!token || !button || saving) return;
+    const access = token;
+    saving = true;
+    revision++;
+    button.disabled = true;
+    try {
+      const result = await request('/tickets/' + encodeURIComponent(button.dataset.ticketId) + '?view=owner', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'done' }),
+      });
+      if (!result || access !== token) return;
+      render(currentTickets.map(ticket => ticket.id === result.ticket.id ? result.ticket : ticket));
+      announce('Ticket marked done.');
+    } catch {
+      if (access === token) announce('Could not mark the ticket done. Try again.', true);
+    } finally {
+      saving = false;
+      button.disabled = false;
+    }
+  });
+
+  void refresh();
+  setInterval(refresh, 5000);
+</script>
+</body>
+</html>

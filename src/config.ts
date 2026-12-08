@@ -29,6 +29,7 @@ export interface AppConfig {
   llm: { apiKey: string; baseUrl: string; model: string } | null;
   maxTurns: number;
   adminToken: string | null;
+  ticketStorePath?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -48,5 +49,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       : null,
     maxTurns: Number.isFinite(maxTurns) && maxTurns > 0 ? Math.floor(maxTurns) : 30,
     adminToken: env.ADMIN_TOKEN?.trim() || null,
+    ticketStorePath: defaultTicketStorePath(env),
   };
 }
+
+import { defaultTicketStorePath } from "./tickets.js";

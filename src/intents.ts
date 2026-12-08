@@ -209,6 +209,22 @@ export function detectYesNo(text: string): "yes" | "no" | null {
   return null;
 }
 
+/** Require a direct affirmation before committing a ticket or reservation. */
+export function isExplicitConfirmation(text: string): boolean {
+  if (detectYesNo(text) !== "yes" || /\?|\bbut\b/i.test(text)) return false;
+  const clean = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!।]+$/, "")
+    .trim();
+  return (
+    /^(?:yes|yeah|yep|haan|ha|ok|okay|bilkul|हाँ|हां|ठीक है|सही है)(?:$|[\s,.!।])/.test(clean) ||
+    /^(?:correct|right|confirm(?: it)?|that(?:'s| is) (?:right|correct)|theek hai|thik hai|sahi hai)$/.test(
+      clean,
+    )
+  );
+}
+
 const DIGIT_WORDS: Record<string, string> = {
   zero: "0",
   oh: "0",
@@ -267,4 +283,29 @@ export function extractPhone(text: string): string | null {
   }
   if (digits.length >= 7 && digits.length <= 15) return digits;
   return null;
+}
+
+/** Normalize caller IDs and stored numbers, including Devanagari keypad digits. */
+export function normalizeDigits(text: string | null | undefined): string {
+  return (text ?? "")
+    .replace(/[०-९]/g, (digit) => String(digit.charCodeAt(0) - 0x0966))
+    .replace(/\D/g, "");
+}
+
+/** Normalize continuous groups of spoken digits for short order/tracking IDs. */
+export function normalizeSpokenDigits(text: string): string {
+  return text
+    .replace(/[०-९]/g, (digit) => String(digit.charCodeAt(0) - 0x0966))
+    .replace(/[\p{L}\p{M}]+/gu, (word) => DIGIT_WORDS[word.toLowerCase()] ?? word);
+}
+
+const SPOKEN_PHONE = new RegExp(
+  `(?<![\\p{L}\\p{M}\\p{N}])(?:${Object.keys(DIGIT_WORDS).join("|")}|\\p{Nd})(?:[\\s,.\\p{Pd}]+(?:${Object.keys(DIGIT_WORDS).join("|")}|\\p{Nd})){6,}(?![\\p{L}\\p{M}\\p{N}])`,
+  "giu",
+);
+
+export function stripPhoneNumbers(text: string): string {
+  return text
+    .replace(/\+?\(?\p{Nd}(?:[\s().\p{Pd}]*\p{Nd}){6,}\)?/gu, "")
+    .replace(SPOKEN_PHONE, "");
 }
