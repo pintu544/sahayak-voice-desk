@@ -21,7 +21,7 @@
 
 ## Slice 3 — Submission (needs Pintu)
 - [x] Public GitHub repo https://github.com/pintu544/sahayak-voice-desk + MIT licence, README with live URL + number, description/homepage/topics verified.
-- [x] Devpost submission pack draft (`spec/DEVPOST-DRAFT.md`) incl. demo-video script — NOT filed.
+- [x] Improvement backlog (`spec/IMPROVEMENTS.md`) — Pintu: improve first, Devpost draft later. Nothing filed.
 - [ ] <3 min YouTube demo (live call in first 15s) — pending Pintu.
 - [ ] Pre-submission review with Pintu, then Devpost filing before 25 Jan 2027 5pm PT.
 - [ ] Balance/availability check for judging window 4–16 Feb 2027.
