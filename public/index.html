@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sahayak Voice Desk — Simulator</title>
+<style>
+  :root { color-scheme: light dark; --accent:#b34700; --on-accent:#ffffff; --bg:#fffaf4; --card:#ffffff; --ink:#221a14; --muted:#6b5d52; --line:#e8dccf; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#171310; --card:#221c17; --ink:#f3e9de; --muted:#b8a695; --line:#3a2f26; --accent:#ff8a3d; --on-accent:#221105; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:1.5rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  #log { display:flex; flex-direction:column; gap:10px; margin-bottom:16px; }
+  .msg { padding:10px 14px; border-radius:14px; max-width:85%; line-height:1.45; white-space:pre-wrap; }
+  .agent { background:var(--card); border:1px solid var(--line); align-self:flex-start; border-bottom-left-radius:4px; }
+  .caller { background:var(--accent); color:var(--on-accent); align-self:flex-end; border-bottom-right-radius:4px; }
+  .samples { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+  .samples button, .dtmf button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 12px; cursor:pointer; font-size:.9rem; }
+  .samples button:hover, .dtmf button:hover { border-color:var(--accent); }
+  form { display:flex; gap:8px; }
+  input[type=text] { flex:1; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:1rem; }
+  form button { padding:12px 20px; border:0; border-radius:12px; background:var(--accent); color:var(--on-accent); font-size:1rem; cursor:pointer; }
+  .dtmf { display:flex; gap:8px; margin-top:12px; align-items:center; color:var(--muted); font-size:.9rem; }
+  #ticket { display:none; margin-top:20px; padding:16px; border:1px solid var(--accent); border-radius:14px; background:var(--card); }
+  #ticket strong { font-size:1.15rem; letter-spacing:.04em; }
+  .note { color:var(--muted); font-size:.85rem; margin-top:24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sahayak Voice Desk</h1>
+  <p class="sub">Hindi + English front desk for small businesses. This simulator runs the exact conversation logic a phone caller hears via Twilio Conversation Relay.</p>
+  <div id="log" aria-live="polite"></div>
+  <div class="samples" aria-label="Sample caller lines">
+    <button type="button" data-say="My order has not arrived yet, it was due yesterday">EN: order issue</button>
+    <button type="button" data-say="मेरा ऑर्डर अभी तक नहीं आया, कल आना था">हिंदी: ऑर्डर</button>
+    <button type="button" data-say="Mujhe kal subah ke liye booking chahiye">Hinglish: booking</button>
+    <button type="button" data-say="What are your timings and address?">EN: hours</button>
+  </div>
+  <form id="form">
+    <input type="text" id="input" placeholder="Type as the caller… (English / हिंदी / Hinglish)" autocomplete="off" aria-label="Caller message">
+    <button type="submit">Send</button>
+  </form>
+  <div class="dtmf">Keypad:
+    <button type="button" data-dtmf="1">1 · English</button>
+    <button type="button" data-dtmf="2">2 · हिंदी</button>
+  </div>
+  <section id="ticket" aria-live="polite"></section>
+  <p class="note">Demo business data is illustrative. No phone call is made from this page.</p>
+</main>
+<script>
+  let sessionId = null;
+  const log = document.getElementById('log');
+  const ticketBox = document.getElementById('ticket');
+  function add(text, who) {
+    const div = document.createElement('div');
+    div.className = 'msg ' + who;
+    div.textContent = text;
+    log.appendChild(div);
+    div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }
+  async function send(payload) {
+    const res = await fetch('/simulate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId, ...payload }),
+    });
+    const data = await res.json();
+    sessionId = data.sessionId;
+    add(data.text, 'agent');
+    if (data.ticket) {
+      ticketBox.style.display = 'block';
+      ticketBox.innerHTML = '';
+      const strong = document.createElement('strong');
+      strong.textContent = 'Ticket ' + data.ticket.id;
+      const rest = document.createElement('div');
+      rest.textContent = data.ticket.intent + ' · team: ' + data.ticket.team +
+        ' · urgency: ' + data.ticket.urgency + ' · callback: ' + (data.ticket.callbackNumber || '—');
+      ticketBox.append(strong, rest);
+    }
+  }
+  document.getElementById('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('input');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    add(text, 'caller');
+    await send({ message: text });
+  });
+  document.querySelectorAll('[data-say]').forEach((b) =>
+    b.addEventListener('click', async () => { add(b.dataset.say, 'caller'); await send({ message: b.dataset.say }); }));
+  document.querySelectorAll('[data-dtmf]').forEach((b) =>
+    b.addEventListener('click', async () => { add('Pressed ' + b.dataset.dtmf, 'caller'); await send({ dtmf: b.dataset.dtmf }); }));
+  send({});
+</script>
+</body>
+</html>

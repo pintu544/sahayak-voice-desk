@@ -1,0 +1,22 @@
+{
+  "name": "sahayak-voice-desk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Hindi+English voice AI front desk for small businesses, built on Twilio Conversation Relay",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/server.js",
+    "dev": "tsc -p tsconfig.json && node dist/src/server.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "biome check src test",
+    "test": "tsc -p tsconfig.json && node --test dist/test/*.test.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": { "ws": "^8.18.0" },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.0"
+  }
+}
