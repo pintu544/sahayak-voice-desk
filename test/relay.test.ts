@@ -100,3 +100,20 @@ test("LLM classifier parses JSON and falls back on failure", async () => {
     })) as typeof fetch;
   assert.equal(await classifyWithLlm("table please", cfg, badFetch), null);
 });
+
+import { loadConfig } from "../src/config.js";
+test("Gnani key becomes primary LLM with x-api-key-id, LLM_* stays fallback", async () => {
+  const cfg = loadConfig({ GNANI_API_KEY: "g-key", LLM_API_KEY: "o-key" } as NodeJS.ProcessEnv);
+  assert.equal(cfg.llm?.baseUrl, "https://api.vachana.ai/v1");
+  assert.equal(cfg.llm?.model, "evon-v3.5");
+  assert.equal(cfg.llm?.authHeader, "x-api-key-id");
+  assert.equal(cfg.llmFallback?.apiKey, "o-key");
+  let seen: Record<string, string> = {};
+  const fake = (async (_url: string, init: { headers: Record<string, string> }) => {
+    seen = init.headers;
+    return { ok: true, json: async () => ({ choices: [{ message: { content: '{"intent":"other"}' } }] }) };
+  }) as unknown as typeof fetch;
+  await classifyWithLlm("hello", cfg.llm!, fake);
+  assert.equal(seen["x-api-key-id"], "g-key");
+  assert.equal(seen.authorization, undefined);
+});

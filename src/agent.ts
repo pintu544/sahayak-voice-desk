@@ -70,6 +70,7 @@ export interface AgentOptions {
   business?: BusinessConfig;
   store?: TicketStore;
   llm?: LlmConfig | null;
+  llmFallback?: LlmConfig | null;
   maxTurns?: number;
   fetchFn?: typeof fetch;
 }
@@ -167,6 +168,7 @@ export class Agent {
   private business: BusinessConfig;
   readonly store: TicketStore;
   private llm: AgentOptions["llm"];
+  private llmFallback: AgentOptions["llmFallback"];
   private maxTurns: number;
   private fetchFn?: typeof fetch;
 
@@ -174,6 +176,7 @@ export class Agent {
     this.business = opts.business ?? DEMO_BUSINESS;
     this.store = opts.store ?? new InMemoryTicketStore();
     this.llm = opts.llm ?? null;
+    this.llmFallback = opts.llmFallback ?? null;
     this.maxTurns = opts.maxTurns ?? 30;
     this.fetchFn = opts.fetchFn;
   }
@@ -427,7 +430,10 @@ export class Agent {
           ? `${business.hoursHi} ${business.addressHi} ${business.pricingHi}`
           : `${business.hoursEn} ${business.addressEn} ${business.pricingEn}`;
       const context = `Reply in ${lang === "hi" ? "Hindi (Devanagari)" : "English"}. Business: ${business.name}. ${facts} Available demo service times: ${slots || "none"}.`;
-      const action = await orchestrateWithLlm(text, context, this.llm, this.fetchFn, signal);
+      let action = await orchestrateWithLlm(text, context, this.llm, this.fetchFn, signal);
+      if (!action && this.llmFallback && !signal?.aborted) {
+        action = await orchestrateWithLlm(text, context, this.llmFallback, this.fetchFn, signal);
+      }
       if (signal?.aborted) return this.reply(session, "");
       if (action?.kind === "tool") {
         const executed = executeTool(action.call, this.store, lang, text);

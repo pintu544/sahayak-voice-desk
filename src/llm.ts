@@ -22,6 +22,9 @@ export interface LlmConfig {
   apiKey: string;
   baseUrl: string;
   model: string;
+  // Gnani (api.vachana.ai) reads the key from X-API-Key-ID; OpenAI-style
+  // providers use Bearer. Defaults to bearer.
+  authHeader?: "bearer" | "x-api-key-id";
 }
 
 const DEFAULT_TIMEOUT_MS = 3500;
@@ -52,7 +55,9 @@ async function requestCompletion(
       signal: controller.signal,
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${cfg.apiKey}`,
+        ...(cfg.authHeader === "x-api-key-id"
+          ? { "x-api-key-id": cfg.apiKey }
+          : { authorization: `Bearer ${cfg.apiKey}` }),
       },
       body: JSON.stringify({ model: cfg.model, temperature: 0, ...body }),
     });

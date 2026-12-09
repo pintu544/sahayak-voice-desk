@@ -32,7 +32,7 @@ export function createApp(
   config: AppConfig = loadConfig(),
   store: TicketStore = new FileTicketStore(config.ticketStorePath),
 ) {
-  const agent = new Agent({ llm: config.llm, maxTurns: config.maxTurns, store });
+  const agent = new Agent({ llm: config.llm, llmFallback: config.llmFallback, maxTurns: config.maxTurns, store });
   const adminAuth = Buffer.from(config.adminToken ? `Bearer ${config.adminToken}` : "");
   const hits = new Map<string, { count: number; reset: number }>();
   function rateLimit(ip: string): boolean {
