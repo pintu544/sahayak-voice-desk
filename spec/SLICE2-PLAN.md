@@ -1,9 +1,9 @@
 # SLICE 2 PLAN — Sahayak Voice Desk live call
 
-Researched + planned 8 Dec 2026 IST. **Research/plan only — nothing implemented, deployed, purchased, or credentialed in this pass.** Pintu approval required before implementing (list at end).
+Researched + planned 8 Dec 2026 IST. **Research/plan only — nothing implemented, deployed, purchased, or credentialed in this pass.** the maintainer approval required before implementing (list at end).
 
 ## Where Slice 1 stands
-Local MVP complete: Conversation Relay handler, Hindi↔English brain, ticket + readback, simulator, 27/27 tests, QA criticals fixed. Unverified: any real phone call, Hindi STT/TTS quality, addendum state, live signature validation. Twilio: $25 balance, pay-as-you-go, auto-recharge off, Devpost registered; US number purchase blocked on compliance profile (Persona ID verification — Pintu reported done 8 Dec, purchase retry in progress at plan time).
+Local MVP complete: Conversation Relay handler, Hindi↔English brain, ticket + readback, simulator, 27/27 tests, QA criticals fixed. Unverified: any real phone call, Hindi STT/TTS quality, addendum state, live signature validation. Twilio: $25 balance, pay-as-you-go, auto-recharge off, Devpost registered; US number purchase blocked on compliance profile (Persona ID verification — the maintainer reported done 8 Dec, purchase retry in progress at plan time).
 
 ## ⚠️ Critical finding from code review (fix before first live call)
 `src/server.ts` validates the WebSocket upgrade signature against the **https** public URL. Twilio signs the upgrade request over the **wss:// URL exactly as written in TwiML** — validating against https fails, and calls disconnect (error 64102 class). Slice 2 must: build the signed URL as `wss://<host>/relay`, add a regression test with a known-answer signature, and only then enable `TWILIO_AUTH_TOKEN`. (Receipts: Twilio changelog — signature header in WS handshake; field report of exactly this https/wss mismatch breaking calls.)
@@ -25,7 +25,7 @@ Local MVP complete: Conversation Relay handler, Hindi↔English brain, ticket + 
 | App Service F1 Free | $0 | Yes (idle unload) + 60 CPU-min/day quota | ≤5 conns, Linux OK | Dev/live-test only; a judge's first call could cold-start or hit quota |
 | **App Service B1 Linux + Always On** | ~$12–13/mo | No | Yes | **Recommended for submission+judging window** |
 | Container Apps min=1 | ~$3–6/mo | No | Yes (raise timeout) | Cheaper, but container/registry work + timeout config for a Node app that zip-deploys cleanly |
-| Render/Railway free | $0–5 | Sleeps (Render free) | Yes | Rejected: sleep/credit history, Azure is Pintu's standing preference |
+| Render/Railway free | $0–5 | Sleeps (Render free) | Yes | Rejected: sleep/credit history, Azure is the maintainer's standing preference |
 
 **Recommendation (decisive): phased Azure App Service, Linux, East US** (judges + Twilio media are US-side; deterministic brain is ms-fast, so network RTT is the latency that matters — East US beats Central India for judged calls).
 - **Phase A (live test, now): F1 Free.** $0, proves real EN/Hindi/Hinglish calls, voice quality, signature fix. Cold starts acceptable while testing.
@@ -35,13 +35,13 @@ Local MVP complete: Conversation Relay handler, Hindi↔English brain, ticket + 
 ## Cost + balance protection through judging
 - Number: $1.15/mo × ~3 renewals (Dec/Jan/Feb) = **$3.45**. Calls: $25 − $3.45 = $21.55 ≈ **274 minutes** at $0.0785/min.
 - Budget caps: dev/live-test ≤60 min (~$4.71), demo recording ≤20 min, reserve ≥100 min for judging. Expected total spend ≈ $10–12; buffer stays >$10.
-- Protections: auto-recharge stays OFF (hard cap, no payment method = no surprise charge); `MAX_TURNS` 30→consider 20; add per-call duration guard in Slice 2 code; check balance 25 Jan (submission), 3 Feb (pre-judging), 10 Feb (mid-judging). Top-up only on Pintu's explicit decision if balance < $5 before judging.
+- Protections: auto-recharge stays OFF (hard cap, no payment method = no surprise charge); `MAX_TURNS` 30→consider 20; add per-call duration guard in Slice 2 code; check balance 25 Jan (submission), 3 Feb (pre-judging), 10 Feb (mid-judging). Top-up only on the maintainer's explicit decision if balance < $5 before judging.
 - Azure: F1 $0 now; B1 ~$13 one month from student credits (verify remaining credit first — if exhausted, F1 + external keepalive ping is the fallback, accepting cold-start risk).
 
 ## Implementation plan (after approval)
 1. **Code fixes first (local, tested)**: wss signature URL + regression test; structured logs without caller PII; optional per-call duration cap; evaluate `echoPromptFiltering`. Re-run typecheck/lint/tests + adversarial QA.
-2. **Pintu (Console, ~5 min)**: accept AI/ML Addendum (Voice → Settings → Privacy & Security); confirm compliance profile approved; buy US local voice number $1.15/mo from balance (if not already bought).
-3. **Deploy Phase A**: Azure App Service F1 Linux East US, zip with node_modules, app settings `PUBLIC_BASE_URL`, `MAX_TURNS`, `ADMIN_TOKEN` (or leave /tickets disabled), `TWILIO_AUTH_TOKEN` entered by Pintu directly in Azure app settings (never chat/repo/logs).
+2. **the maintainer (Console, ~5 min)**: accept AI/ML Addendum (Voice → Settings → Privacy & Security); confirm compliance profile approved; buy US local voice number $1.15/mo from balance (if not already bought).
+3. **Deploy Phase A**: Azure App Service F1 Linux East US, zip with node_modules, app settings `PUBLIC_BASE_URL`, `MAX_TURNS`, `ADMIN_TOKEN` (or leave /tickets disabled), `TWILIO_AUTH_TOKEN` entered by the maintainer directly in Azure app settings (never chat/repo/logs).
 4. **Wire number**: Voice webhook → `POST https://<app>.azurewebsites.net/twiml`. Verify TwiML + signature acceptance in Twilio debugger/logs.
 5. **Live-call verification** (checklist below), tune voices (default vs `-v4`), hints, greeting; only then consider LLM classifier ON (best authorised key via env, timeout+fallback) and flux STT experiment — one variable at a time, re-test Hindi after each.
 6. **Phase B**: ~20 Jan upgrade to B1 + Always On; re-verify call + balance; freeze changes during judging except break-fix.
@@ -59,7 +59,7 @@ Local MVP complete: Conversation Relay handler, Hindi↔English brain, ticket + 
 
 ## Risks + mitigations
 - **Hindi STT quality** (biggest unknown) → test in Phase A within days, not January; DTMF override; short Hindi replies; voice A/B; if `multi` detection lags, consider explicit language-first flow.
-- **Addendum/compliance blockers** → Pintu steps sequenced first; nothing else proceeds without them.
+- **Addendum/compliance blockers** → the maintainer steps sequenced first; nothing else proceeds without them.
 - **Signature wss bug** → fix + test before deploy (above).
 - **Cold start / F1 quota during judging** → Phase B B1 Always On before submission deadline.
 - **Balance drain (abuse/pranks)** → turn cap, duration cap, auto-recharge off, balance checkpoints.
@@ -70,9 +70,9 @@ Local MVP complete: Conversation Relay handler, Hindi↔English brain, ticket + 
 ## Projected score (estimate, not a result)
 Mapped to criteria, assuming live Hindi works and demo is clean: Implementation 7.5/10, Design 7, Impact 8, Innovation 8, Presentation 7.5 → **~7.6/10**. Honest odds: honourable mention plausible (~15–20%), cash place (top-2 Track 1) unlikely without exceptional polish (~5–10%); 10 cash winners total, field size unknown. Biggest score levers: flawless Hindi switch on the judged call, demo video first-15-seconds, LLM assist enabled safely.
 
-## Exact decisions Pintu must approve before implementing
+## Exact decisions the maintainer must approve before implementing
 1. **Deploy target/cost**: phased Azure App Service East US — F1 Free now, B1 (~$13/mo, student credits) from ~20 Jan through judging. (Check remaining student credit at approval.)
-2. **Addendum agreement**: Pintu accepts Predictive/Generative AI/ML Features Addendum in Twilio Console himself.
-3. **Auth-token handling**: Pintu enters `TWILIO_AUTH_TOKEN` (and `ADMIN_TOKEN` if used) directly into Azure app settings via secure route — never in chat, repo, or logs; agent never sees/prints it.
+2. **Addendum agreement**: the maintainer accepts Predictive/Generative AI/ML Features Addendum in Twilio Console himself.
+3. **Auth-token handling**: the maintainer enters `TWILIO_AUTH_TOKEN` (and `ADMIN_TOKEN` if used) directly into Azure app settings via secure route — never in chat, repo, or logs; agent never sees/prints it.
 4. **Number webhook change**: point the purchased US number's Voice webhook to `POST https://<app>.azurewebsites.net/twiml` (and number purchase itself if not yet completed, $1.15/mo from $25 balance).
 5. Optional, can defer: LLM classifier ON for judging (key via env/Doppler secure route) vs deterministic-only.

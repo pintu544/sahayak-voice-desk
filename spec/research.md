@@ -18,7 +18,7 @@ Researched 8 Dec 2026 IST from official sources. Latest docs override memory.
 - Must use Conversation Relay or Agent Connect (recommended), or Media Streams / Elastic SIP.
 - Submission: working agent, text description, **public OSS repo with licence visible at top**, **public YouTube demo <3 min** (live call in first 10–15s), **phone number judges can dial** (or outbound trigger). Project must stay available free through judging.
 - Conversation Relay is **not on trial accounts**; the $25 promo upgrades the account (done 8 Dec: balance $25, pay-as-you-go, auto-recharge off, no payment method).
-- Before using Conversation Relay, account must complete onboarding + agree to Twilio's Predictive/Generative AI/ML Features Addendum (Pintu step, unverified yet).
+- Before using Conversation Relay, account must complete onboarding + agree to Twilio's Predictive/Generative AI/ML Features Addendum (the maintainer step, unverified yet).
 - Protocol: TwiML `<Connect><ConversationRelay url="wss://…">`; Twilio sends JSON `setup` / `prompt` (`voicePrompt`, `lang`, `last`) / `dtmf` / `interrupt` / `info` / `error`; app replies `text` tokens (`token`, `last`, optional `lang`), `language`/`config` switches, `end` with `handoffData`. Validate `X-Twilio-Signature`.
 - Languages: declare one `<Language>` per language. Automatic detection (`transcriptionLanguage="multi"`, `ttsLanguage="multi"`) requires Deepgram STT + ElevenLabs TTS; detected `lang` is a primary tag (`hi`, `en`). Default voices exist for `en-IN` and `hi-IN` (ElevenLabs, Deepgram `nova-3-general`). Language can switch mid-call via `language` message or per-reply `lang` on text tokens.
 - Pricing (US list): local number $1.15/mo, inbound voice $0.0085/min, Conversation Relay $0.07/min → **$0.0785/min all-in Twilio side** (LLM/hosting extra). $25 ≈ number + ~300 inbound minutes.
@@ -37,11 +37,11 @@ Researched 8 Dec 2026 IST from official sources. Latest docs override memory.
 - **Judge dialling from US** → buy a **US local number** ($1.15/mo), not an India number (regulatory friction, outbound-to-India restrictions). English-first greeting with Hindi option so a US judge is never lost.
 - **Hindi STT/TTS quality, Hinglish misclassification** → `multi` detection + explicit DTMF language choice (1 English / 2 Hindi) as deterministic override; roman-Hindi keyword detection in the brain; short, simple Hindi replies; verify on a real call before submission (unverified until then).
 - **Latency** → deterministic brain answers in ms; LLM (optional, env-keyed) only assists classification with timeout + fallback, never blocks the turn. Stream text tokens sentence-by-sentence.
-- **$25 budget** → ~300 minutes is plenty for dev + judging if calls stay short; auto-recharge stays OFF (hard cap, no surprise charge); add max-turns/session cap; monitor balance before judging window (4–16 Feb) — may need Pintu top-up decision if depleted.
-- **Availability through judging** → deploy target must be always-on wss (Azure preferred per Pintu's standing preference); `applicationReconnect="true"`; health endpoint.
+- **$25 budget** → ~300 minutes is plenty for dev + judging if calls stay short; auto-recharge stays OFF (hard cap, no surprise charge); add max-turns/session cap; monitor balance before judging window (4–16 Feb) — may need the maintainer top-up decision if depleted.
+- **Availability through judging** → deploy target must be always-on wss (Azure preferred per the maintainer's standing preference); `applicationReconnect="true"`; health endpoint.
 - **Abuse / prank calls draining balance** → per-session turn cap, ticket rate sanity, no outbound calling in Slice 1.
-- **Addendum/onboarding not yet agreed** → Pintu completes in Console before first real Conversation Relay call.
-- **Number purchase compliance (learned 8 Dec)** → Twilio requires an approved compliance profile with Persona biometric/ID verification before buying the US number; Pintu-only step, pending. Devpost registration is verified.
+- **Addendum/onboarding not yet agreed** → the maintainer completes in Console before first real Conversation Relay call.
+- **Number purchase compliance (learned 8 Dec)** → Twilio requires an approved compliance profile with Persona biometric/ID verification before buying the US number; owner-only step, pending. Devpost registration is verified.
 
 ## Verdict
 Winnable angle is language-switching + complete ticket workflow, not feature count. Slice 1 proves the brain + relay protocol locally; the live-call slice (number + deploy) is where design/implementation points are actually earned, so it must happen early enough to test Hindi on a real call.

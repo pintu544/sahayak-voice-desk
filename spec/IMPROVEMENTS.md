@@ -39,5 +39,5 @@ Presentation. Effort: S (<2h), M (half day), L (1–2 days).
 - <3 min video, live call in first 15s: dial → English request → Hindi
   switch mid-call → ticket ID read back in Hindi → owner ticket view.
 - Rehearse the exact phrases that STT handles best; keep a fallback take.
-- Submission draft + pre-submission review with Pintu only after live-call
+- Submission draft + pre-submission review with the maintainer only after live-call
   quality is proven — not before.

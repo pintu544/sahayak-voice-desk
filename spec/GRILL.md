@@ -1,6 +1,6 @@
 # GRILL — Sahayak Voice Desk (Slice 1)
 
-Pintu delegated the start while offline (8 Dec 2026). Assumptions below are locked for Slice 1 only; Pintu can redirect at review. Approval gate is deferred by his delegation, not waived for later slices (number purchase, deploy, repo, submission all wait for him).
+The maintainer delegated the start while offline (8 Dec 2026). Assumptions below are locked for Slice 1 only; the maintainer can redirect at review. Approval gate is deferred by his delegation, not waived for later slices (number purchase, deploy, repo, submission all wait for him).
 
 1. **What is the one demo that proves it works?** A caller (simulator now, phone later) states a request in English or Hindi, answers one clarifying question, confirms a summary, and hears a tracking ID read back digit-by-digit with next steps. A ticket exists afterwards.
 2. **Who is it for?** Small Indian businesses whose customers code-switch Hindi/English; judges dial from the US, so English-first with instant Hindi switch.

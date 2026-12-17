@@ -1,7 +1,7 @@
-# WIN TASKS — implement today (8 Dec 2026), Pintu tests live today
+# WIN TASKS — implement today (8 Dec 2026), the maintainer tests live today
 
 Source: `spec/WIN-PLAN.md` slices A–E (F presentation later; no Devpost
-draft/file, no outbound call — Pintu tests himself). Deadline
+draft/file, no outbound call — the maintainer tests himself). Deadline
 26 Jan 2027 06:30 IST. Deploy target: existing Azure F1
 `sahayak-voice-desk` (Central India) — no B1 yet, no new spend.
 
@@ -98,7 +98,7 @@ draft/file, no outbound call — Pintu tests himself). Deadline
 QA pass; deploy zip to Azure F1; live `/health`, signed-path `/twiml`
 shape (unsigned must 403 now that auth token is set), simulator EN +
 Hindi + returning-caller flows; push to
-`pintu544/sahayak-voice-desk` with Pintu's git identity.
+`pintu544/sahayak-voice-desk` with the maintainer's git identity.
 
 ## Done 8 Dec 2026 (live-verified)
 - 53/53 tests, typecheck clean, biome 1 pre-existing info.
@@ -110,5 +110,5 @@ Hindi + returning-caller flows; push to
   unsigned /twiml 403, /tickets unauth 401.
 - Durability proven: ticket SV-MN7K46 (simulator probe) survived an
   Azure app restart; returning-caller Hindi greeting still served.
-- Remaining: Pintu's live phone call (EN/Hindi/Hinglish, interrupt,
+- Remaining: the maintainer's live phone call (EN/Hindi/Hinglish, interrupt,
   silence) — STT/TTS quality still unverified until then.

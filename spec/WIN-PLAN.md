@@ -85,7 +85,7 @@ Costs: Twilio $0.0785/min inbound all-in; number $1.15/mo; $25 credit
 ≈274 call-min after renewals. Azure F1 $0, B1 ~$13/mo student credits.
 
 ### Slice A — Prove the call (P0, do first, days not weeks)
-- Change: live EN/Hindi/Hinglish calls (outbound-to-Pintu trigger avoids
+- Change: live EN/Hindi/Hinglish calls (outbound-to-the maintainer trigger avoids
   his ISD balance problem); tune from evidence: `echoPromptFiltering=true`,
   STT `hints` (business name, Hindi keywords, digit words), ElevenLabs
   `-v4` voice A/B, silence timer in relay handler (reprompt once → DTMF
@@ -213,5 +213,5 @@ A→B: verified call + real AI doing real work.
    README judge script + architecture write-up.
 5. **~20 Jan:** B1 Always On; balance check; freeze feature work.
 6. **21–24 Jan:** Demo video (structure above), pre-submission review
-   with Pintu, file by 24 Jan — never deadline day.
+   with the maintainer, file by 24 Jan — never deadline day.
 7. **4–16 Feb:** Monitor only. No changes.
